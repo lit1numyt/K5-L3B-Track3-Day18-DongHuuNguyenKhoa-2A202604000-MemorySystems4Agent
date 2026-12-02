@@ -161,6 +161,9 @@ def extract_profile_updates(message: str) -> dict[str, str]:
     for sentence in split_sentences(message):
         if "?" in sentence:
             continue
+
+        # Fact đơn trị (tên, nơi ở, nghề, đồ uống, món ăn, thú cưng) xét theo từng mệnh đề
+        # để cô lập đính chính và nhiễu nằm trong cùng một câu.
         for clause in _clauses(sentence):
             low = clause.lower()
             joke = any(j in low for j in _JOKE)
@@ -198,32 +201,36 @@ def extract_profile_updates(message: str) -> dict[str, str]:
                     pet = pet_match.group(1).lower()
                     updates["pet"] = f"{pet} tên {pet_match.group(2)}" if pet_match.group(2) else pet
 
-            if any(cue in low for cue in ("trả lời", "câu trả lời", "style", "giải thích", "bullet")):
-                if "ngắn gọn" in low or " gọn" in low:
-                    style.append("ngắn gọn")
-                bullet = re.search(r"(\d+)\s*bullet", low)
-                if bullet:
-                    style.append(f"{bullet.group(1)} bullet")
-                elif "bullet" in low:
-                    style.append("bullet")
-                if "ví dụ thực chiến" in low:
-                    style.append("ví dụ thực chiến")
-                elif "ví dụ thực tế" in low:
-                    style.append("ví dụ thực tế")
-                elif "ví dụ" in low:
-                    style.append("ví dụ thực tế")
-                if "trade-off" in low or "trade off" in low:
-                    style.append("trade-off")
+        # Field dạng danh sách (style, interests) xét ở mức câu: các mục thường nằm rải
+        # qua nhiều mệnh đề ("Mình thích Python, AI ứng dụng và ...") nên cue chỉ xuất hiện một lần.
+        sentence_text = normalize_text(sentence)
+        low = sentence_text.lower()
+        if any(cue in low for cue in ("trả lời", "câu trả lời", "style", "giải thích", "bullet")):
+            if "ngắn gọn" in low or " gọn" in low:
+                style.append("ngắn gọn")
+            bullet = re.search(r"(\d+)\s*bullet", low)
+            if bullet:
+                style.append(f"{bullet.group(1)} bullet")
+            elif "bullet" in low:
+                style.append("bullet")
+            if "ví dụ thực chiến" in low:
+                style.append("ví dụ thực chiến")
+            elif "ví dụ thực tế" in low:
+                style.append("ví dụ thực tế")
+            elif "ví dụ" in low:
+                style.append("ví dụ thực tế")
+            if "trade-off" in low or "trade off" in low:
+                style.append("trade-off")
 
-            if any(cue in low for cue in ("thích", "quan tâm", "mối quan tâm")):
-                if re.search(r"\bpython\b", low):
-                    interests.append("Python")
-                if re.search(r"\bAI\b", clause):
-                    interests.append("AI")
-                if re.search(r"\brag\b", low):
-                    interests.append("RAG")
-                if "mlops" in low:
-                    interests.append("MLOps")
+        if any(cue in low for cue in ("thích", "quan tâm", "mối quan tâm")):
+            if re.search(r"\bpython\b", low):
+                interests.append("Python")
+            if re.search(r"\bAI\b", sentence_text):
+                interests.append("AI")
+            if re.search(r"\brag\b", low):
+                interests.append("RAG")
+            if "mlops" in low:
+                interests.append("MLOps")
 
     style = list(dict.fromkeys(style))
     interests = list(dict.fromkeys(interests))
