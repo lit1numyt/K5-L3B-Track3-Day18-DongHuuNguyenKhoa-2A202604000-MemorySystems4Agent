@@ -4,7 +4,16 @@ from dataclasses import dataclass
 from typing import Any
 
 from config import LabConfig, load_config
-from memory_store import CompactMemoryManager, UserProfileStore, estimate_tokens, extract_profile_updates
+from memory_store import (
+    CompactMemoryManager,
+    UserProfileStore,
+    estimate_tokens,
+    extract_profile_updates,
+    merge_profile,
+    parse_profile,
+    render_profile_reply,
+    serialize_profile,
+)
 from model_provider import build_chat_model
 
 
@@ -15,12 +24,10 @@ class AgentContext:
 
 
 class AdvancedAgent:
-    """TODO CP3: implement Agent B / Advanced Agent.
+    """Agent B — ba lớp nhớ: within-session, `User.md` bền vững, và compact memory.
 
-    Required memory layers:
-    1. within-session memory
-    2. persistent `User.md`
-    3. compact memory for long threads
+    Khác Baseline ở chỗ fact ổn định được ghi ra file hồ sơ riêng từng user, nên agent
+    nhớ lại được qua thread mới và cả qua lần tạo instance mới.
     """
 
     def __init__(self, config: LabConfig | None = None, force_offline: bool = False) -> None:
@@ -33,83 +40,67 @@ class AdvancedAgent:
         )
         self.thread_tokens: dict[str, int] = {}
         self.thread_prompt_tokens: dict[str, int] = {}
-
-        # (Tuỳ chọn, bonus) bật live mode khi config cho phép, ví dụ:
-        # if not force_offline and self.config.live_mode:
-        #     self.langchain_agent = self._maybe_build_langchain_agent()
         self.langchain_agent = None
 
     def reply(self, user_id: str, thread_id: str, message: str) -> dict[str, Any]:
-        """TODO CP3: route between offline mode and live mode.
-
-        Return contract (dùng chung cho benchmark và chấm tự động):
-        - trả về `dict` có ít nhất key `"response"` (str): câu trả lời của agent
-        - có thể thêm key khác, ví dụ `"prompt_tokens"`, `"mode"`
-        """
-
-        raise NotImplementedError
+        # Phần bắt buộc chạy offline xác định; live mode là bonus riêng.
+        return self._reply_offline(user_id, thread_id, message)
 
     def token_usage(self, thread_id: str) -> int:
-        raise NotImplementedError
+        return self.thread_tokens.get(thread_id, 0)
 
     def prompt_token_usage(self, thread_id: str) -> int:
-        raise NotImplementedError
+        return self.thread_prompt_tokens.get(thread_id, 0)
 
     def memory_file_size(self, user_id: str) -> int:
-        raise NotImplementedError
+        return self.profile_store.file_size(user_id)
 
     def compaction_count(self, thread_id: str) -> int:
-        raise NotImplementedError
+        return self.compact_memory.compaction_count(thread_id)
 
     def _reply_offline(self, user_id: str, thread_id: str, message: str) -> dict[str, Any]:
-        """TODO CP3: implement the deterministic advanced path.
+        # 1. Trích fact ổn định và 2. cập nhật hồ sơ bền vững (chỉ ghi khi thật sự có fact mới).
+        updates = extract_profile_updates(message)
+        if updates:
+            existing = parse_profile(self.profile_store.read_text(user_id))
+            merged = merge_profile(existing, updates)
+            if merged != existing:
+                self.profile_store.write_text(user_id, serialize_profile(merged))
 
-        Pseudocode:
-        1. Extract stable profile facts from the incoming message.
-        2. Persist those facts into `User.md`.
-        3. Append the message into compact memory.
-        4. Estimate prompt-context load from `User.md` + summary + recent messages.
-        5. Generate a response that can answer long-term recall questions.
-        6. Append the assistant reply and update token counters.
-        """
+        # 3. Append message người dùng vào compact memory của thread.
+        self.compact_memory.append(thread_id, "user", message)
 
-        raise NotImplementedError
+        # 4. Đo prompt context thực sự dùng ở lượt này (profile + summary + recent).
+        prompt_tokens = self._estimate_prompt_context_tokens(user_id, thread_id)
+        self.thread_prompt_tokens[thread_id] = self.thread_prompt_tokens.get(thread_id, 0) + prompt_tokens
+
+        # 5. Sinh response từ hồ sơ bền vững và 6. append assistant + cộng counter.
+        response = self._offline_response(user_id, thread_id, message)
+        self.compact_memory.append(thread_id, "assistant", response)
+        self.thread_tokens[thread_id] = (
+            self.thread_tokens.get(thread_id, 0) + estimate_tokens(message) + estimate_tokens(response)
+        )
+
+        return {"response": response, "mode": "offline", "prompt_tokens": prompt_tokens}
 
     def _estimate_prompt_context_tokens(self, user_id: str, thread_id: str) -> int:
-        """TODO CP3: estimate the context carried into one turn.
+        """Ngữ cảnh mang vào một lượt: hồ sơ bền vững + summary + các message gần nhất.
 
-        Hint:
-        - Include `User.md`
-        - Include compact summary text
-        - Include recent kept messages
+        Message hiện tại đã nằm trong `recent` (vừa append), nên không cộng lại lần nữa.
         """
 
-        raise NotImplementedError
+        context = self.compact_memory.context(thread_id)
+        total = estimate_tokens(self.profile_store.read_text(user_id))
+        total += estimate_tokens(str(context["summary"]))
+        for message in context["messages"]:
+            total += estimate_tokens(message["content"])
+        return total
 
     def _offline_response(self, user_id: str, thread_id: str, message: str) -> str:
-        """TODO CP3: return a deterministic answer using persisted memory.
-
-        Make sure the advanced agent can answer questions like:
-        - "Mình tên gì?"
-        - "Hiện tại mình làm nghề gì?"
-        - "Nhắc lại style trả lời mình thích"
-        - questions in the long stress dataset
-        """
-
-        raise NotImplementedError
+        profile = parse_profile(self.profile_store.read_text(user_id))
+        return render_profile_reply(profile)
 
     def _maybe_build_langchain_agent(self):
-        """TUỲ CHỌN (bonus live mode) — bỏ qua được nếu chỉ làm offline.
-
-        Wire a live agent with tools and compact middleware.
-
-        High-level design:
-        - `build_chat_model(self.config.model)` for the selected provider
-        - `InMemorySaver` for short-term thread state
-        - tool to read `User.md`
-        - tool to write/edit `User.md`
-        - dynamic prompt that injects profile memory
-        - summarization middleware for long threads
-        """
+        """TUỲ CHỌN (bonus live mode) — không dùng trong phần bắt buộc offline."""
 
         raise NotImplementedError
