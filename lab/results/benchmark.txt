@@ -1,0 +1,18 @@
+# Memory Systems Benchmark (offline)
+
+Standard: 10 conversations / 101 turns / 14 recall questions
+Stress:   1 conversation / 16 turns / 3 recall questions
+
+## Standard benchmark
+
+| Agent | Agent tokens only | Prompt tokens processed | Cross-session recall | Response quality | Memory growth (bytes) | Compactions |
+| --- | --- | --- | --- | --- | --- | --- |
+| Baseline | 4238 | 17382 | 0.0 | 1.5 | 0 | 0 |
+| Advanced | 10064 | 42416 | 1.0 | 5.0 | 389 | 25 |
+
+## Long-context stress benchmark
+
+| Agent | Agent tokens only | Prompt tokens processed | Cross-session recall | Response quality | Memory growth (bytes) | Compactions |
+| --- | --- | --- | --- | --- | --- | --- |
+| Baseline | 3278 | 26462 | 0.0 | 1.5 | 0 | 0 |
+| Advanced | 3425 | 12097 | 1.0 | 5.0 | 284 | 24 |
